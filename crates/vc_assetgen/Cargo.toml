@@ -1,0 +1,9 @@
+[package]
+name = "vc_assetgen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+vc_assets = { path = "../vc_assets" }

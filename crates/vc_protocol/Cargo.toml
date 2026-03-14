@@ -1,0 +1,12 @@
+[package]
+name = "vc_protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bincode.workspace = true
+glam.workspace = true
+renet.workspace = true
+serde.workspace = true
+vc_model = { path = "../vc_model" }

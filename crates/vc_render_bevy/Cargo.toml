@@ -1,0 +1,14 @@
+[package]
+name = "vc_render_bevy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bevy.workspace = true
+crossbeam-channel.workspace = true
+tracing.workspace = true
+vc_assets = { path = "../vc_assets" }
+vc_client = { path = "../vc_client" }
+vc_model = { path = "../vc_model" }
+vc_protocol = { path = "../vc_protocol" }

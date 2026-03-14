@@ -1,0 +1,15 @@
+[package]
+name = "vc_app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bevy.workspace = true
+vc_assets = { path = "../vc_assets" }
+vc_client = { path = "../vc_client" }
+vc_model = { path = "../vc_model" }
+vc_protocol = { path = "../vc_protocol" }
+vc_render_bevy = { path = "../vc_render_bevy" }
+vc_server = { path = "../vc_server" }

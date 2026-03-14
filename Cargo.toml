@@ -1,0 +1,33 @@
+[workspace]
+members = [
+    "crates/vc_app",
+    "crates/vc_assetgen",
+    "crates/vc_assets",
+    "crates/vc_client",
+    "crates/vc_model",
+    "crates/vc_protocol",
+    "crates/vc_render_bevy",
+    "crates/vc_server",
+]
+resolver = "2"
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+authors = ["Codex"]
+
+[workspace.dependencies]
+anyhow = "1.0.100"
+bevy = { version = "0.18.1", features = ["wav"] }
+bincode = "1.3.3"
+crossbeam-channel = "0.5.15"
+glam = { version = "0.30.9", features = ["serde"] }
+hound = "3.5.1"
+image = { version = "0.25.8", default-features = false, features = ["png"] }
+renet = "2.0.0"
+renet_netcode = "2.0.0"
+serde = { version = "1.0.228", features = ["derive"] }
+thiserror = "2.0.17"
+tracing = "0.1.41"
+tracing-subscriber = { version = "0.3.20", features = ["env-filter", "fmt"] }
