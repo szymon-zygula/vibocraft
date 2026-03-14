@@ -1,9 +1,13 @@
+use std::f32::consts::TAU;
+
 use bevy::{
     app::AppExit,
     audio::{AudioPlayer, PlaybackSettings},
     diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
     input::mouse::AccumulatedMouseMotion,
+    mesh::Indices,
     prelude::*,
+    render::render_resource::PrimitiveTopology,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 use crossbeam_channel::{Receiver, Sender};
@@ -45,6 +49,7 @@ impl Plugin for VoxelClientPlugin {
             .insert_resource(MenuState::default())
             .insert_resource(LocalPredictionState::default())
             .insert_resource(CursorState::default())
+            .insert_resource(ViewModelState::default())
             .insert_resource(AudioState::default())
             .insert_resource(AtlasResource::from_root(&self.config.asset_root))
             .insert_resource(SnapshotPresenter {
@@ -63,6 +68,7 @@ impl Plugin for VoxelClientPlugin {
                     update_local_prediction,
                     apply_fov_setting,
                     update_camera_from_state,
+                    animate_viewmodel_arm,
                     play_motion_audio,
                     update_debug_overlay,
                 )
@@ -159,6 +165,13 @@ struct CursorState {
 }
 
 #[derive(Resource, Default)]
+struct ViewModelState {
+    walk_cycle: f32,
+    strike_cycle: f32,
+    strike_blend: f32,
+}
+
+#[derive(Resource, Default)]
 struct AudioState {
     handles_loaded: bool,
     step_handle: Option<Handle<AudioSource>>,
@@ -170,6 +183,9 @@ struct AudioState {
 
 #[derive(Component)]
 struct PlayerCamera;
+
+#[derive(Component)]
+struct ViewModelArm;
 
 #[derive(Component)]
 struct DebugOverlay;
@@ -196,16 +212,39 @@ fn configure_window(mut window: Single<&mut Window, With<PrimaryWindow>>) {
     window.title = "Vibocraft Prototype".to_string();
 }
 
-fn setup_scene(mut commands: Commands, menu_state: Res<MenuState>) {
-    commands.spawn((
-        Camera3d::default(),
-        Projection::Perspective(PerspectiveProjection {
-            fov: menu_state.fov_degrees.to_radians(),
-            ..default()
-        }),
-        Transform::from_xyz(8.0, 8.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y),
-        PlayerCamera,
-    ));
+fn setup_scene(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    menu_state: Res<MenuState>,
+) {
+    let arm_mesh = meshes.add(build_viewmodel_arm_mesh());
+    let arm_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.91, 0.73, 0.58),
+        perceptual_roughness: 0.95,
+        metallic: 0.0,
+        unlit: true,
+        ..default()
+    });
+
+    commands
+        .spawn((
+            Camera3d::default(),
+            Projection::Perspective(PerspectiveProjection {
+                fov: menu_state.fov_degrees.to_radians(),
+                ..default()
+            }),
+            Transform::from_xyz(8.0, 8.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y),
+            PlayerCamera,
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                Mesh3d(arm_mesh),
+                MeshMaterial3d(arm_material),
+                base_viewmodel_transform(),
+                ViewModelArm,
+            ));
+        });
 
     commands.spawn((
         Text::new("Connecting..."),
@@ -534,6 +573,63 @@ fn collect_local_input(
     let _ = bridge.command_tx.send(command);
 }
 
+fn animate_viewmodel_arm(
+    time: Res<Time>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    menu_state: Res<MenuState>,
+    prediction: Res<LocalPredictionState>,
+    mut viewmodel_state: ResMut<ViewModelState>,
+    arm: Single<&mut Transform, With<ViewModelArm>>,
+) {
+    let mut transform = arm.into_inner();
+    let mut base = base_viewmodel_transform();
+    let dt = time.delta_secs();
+    let player = prediction.player.as_ref();
+    let horizontal_speed = player
+        .map(|player| Vec2::new(player.velocity.x, player.velocity.z).length())
+        .unwrap_or(0.0);
+    let grounded = player.map(|player| player.on_ground).unwrap_or(false);
+    let walking = grounded && horizontal_speed > 0.15;
+
+    if walking {
+        viewmodel_state.walk_cycle =
+            (viewmodel_state.walk_cycle + dt * (7.5 + horizontal_speed * 0.35)) % TAU;
+    }
+
+    let bob_amount = if walking {
+        (horizontal_speed / 6.0).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let bob_x = viewmodel_state.walk_cycle.sin() * 0.035 * bob_amount;
+    let bob_y = (viewmodel_state.walk_cycle * 2.0).sin().abs() * -0.028 * bob_amount;
+    let bob_roll = viewmodel_state.walk_cycle.sin() * 0.045 * bob_amount;
+
+    if !menu_state.open && mouse.pressed(MouseButton::Left) {
+        viewmodel_state.strike_blend = (viewmodel_state.strike_blend + dt * 8.0).min(1.0);
+        viewmodel_state.strike_cycle = (viewmodel_state.strike_cycle + dt * 5.5) % 1.0;
+    } else {
+        viewmodel_state.strike_blend = (viewmodel_state.strike_blend - dt * 10.0).max(0.0);
+        if viewmodel_state.strike_blend <= f32::EPSILON {
+            viewmodel_state.strike_cycle = 0.0;
+        }
+    }
+
+    let strike_wave =
+        ((viewmodel_state.strike_cycle * TAU).sin() * 0.5 + 0.5).powf(1.8) * viewmodel_state.strike_blend;
+    base.translation += Vec3::new(
+        bob_x + strike_wave * 0.04,
+        bob_y - strike_wave * 0.14,
+        strike_wave * 0.10,
+    );
+    base.rotation = base.rotation
+        * Quat::from_rotation_x(-0.25 * strike_wave)
+        * Quat::from_rotation_z(bob_roll - 0.55 * strike_wave)
+        * Quat::from_rotation_y(-0.10 * strike_wave);
+
+    *transform = base;
+}
+
 fn update_local_prediction(
     time: Res<Time>,
     scene: Res<SceneState>,
@@ -649,6 +745,67 @@ fn update_camera_from_state(
     if let Some(player) = prediction.player.as_ref() {
         transform.translation = player.position + Vec3::Y * 0.6;
     }
+}
+
+fn base_viewmodel_transform() -> Transform {
+    Transform {
+        translation: Vec3::new(0.34, -0.18, -0.62),
+        rotation: Quat::from_euler(EulerRot::XYZ, -0.40, -0.28, -0.22),
+        ..default()
+    }
+}
+
+fn build_viewmodel_arm_mesh() -> Mesh {
+    let width = 0.18;
+    let length = 0.68;
+    let depth = 0.16;
+    let skew = 0.12;
+
+    let corners = [
+        Vec3::new(0.0, 0.0, depth),
+        Vec3::new(width, 0.0, depth),
+        Vec3::new(width, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(skew, -length, depth),
+        Vec3::new(width + skew, -length, depth),
+        Vec3::new(width + skew, -length, 0.0),
+        Vec3::new(skew, -length, 0.0),
+    ];
+    let faces = [
+        ([0, 1, 2, 3], [0.0, 1.0, 0.0]),
+        ([4, 7, 6, 5], [0.0, -1.0, 0.0]),
+        ([0, 4, 5, 1], [0.0, 0.0, 1.0]),
+        ([3, 2, 6, 7], [0.0, 0.0, -1.0]),
+        ([0, 3, 7, 4], [-1.0, 0.0, 0.0]),
+        ([1, 5, 6, 2], [1.0, 0.0, 0.0]),
+    ];
+
+    let mut positions = Vec::with_capacity(24);
+    let mut normals = Vec::with_capacity(24);
+    let mut indices = Vec::with_capacity(36);
+
+    for (face_index, (face, normal)) in faces.into_iter().enumerate() {
+        let base_index = (face_index * 4) as u32;
+        for corner_index in face {
+            let point = corners[corner_index];
+            positions.push([point.x, point.y, point.z]);
+            normals.push(normal);
+        }
+        indices.extend_from_slice(&[
+            base_index,
+            base_index + 1,
+            base_index + 2,
+            base_index,
+            base_index + 2,
+            base_index + 3,
+        ]);
+    }
+
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, default());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
 }
 
 fn play_motion_audio(
